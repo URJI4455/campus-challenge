@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: campus-300-etb-challenge
+    runtime: node
+    plan: starter
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm run migrate && npm run start --workspace @challenge/api
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: APP_TIMEZONE
+        value: Africa/Addis_Ababa
+      - key: DATABASE_URL
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_BOT_USERNAME
+        sync: false
+      - key: TELEGRAM_CHANNEL_ID
+        sync: false
+      - key: TELEGRAM_CHANNEL_URL
+        value: https://t.me/campus_urh
+      - key: TELEGRAM_WEBHOOK_SECRET
+        sync: false
+      - key: TELEGRAM_ADMIN_IDS
+        sync: false
+      - key: MINI_APP_URL
+        sync: false
+      - key: PUBLIC_APP_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
