@@ -82,6 +82,7 @@ export function App() {
   const [status, setStatus] = useState<ParticipantStatus | null>(null);
   const [offset, setOffset] = useState(0);
   const [showRules, setShowRules] = useState(false);
+  const [showQuestions, setShowQuestions] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState("");
@@ -213,8 +214,16 @@ export function App() {
               <p className="time-caption">{campaign?.state === "active" ? `Ends ${localTime(campaign.endsAt)}` : campaign?.state === "ended" ? "The campaign has ended." : campaign?.openingPendingReview ? "Opening is awaiting its final campaign readiness review." : campaign?.scheduledAt ? `Scheduled ${localTime(campaign.scheduledAt)}` : "Opening time not scheduled yet."}</p>
               <div className="info-row"><span>Campaign duration</span><strong>72 hours</strong></div>
               <div className="info-row"><span>Questions</span><strong>5 · 1 point each</strong></div>
+              {campaign && campaign.state !== "ended" && <button className="text-button" type="button" onClick={() => setShowQuestions(!showQuestions)} aria-expanded={showQuestions} aria-controls="question-overview">{showQuestions ? "Hide questions" : "View questions"}</button>}
               <button className="text-button" onClick={() => setShowRules(!showRules)} aria-expanded={showRules}>{showRules ? "Hide" : "Read"} campaign rules <span aria-hidden="true">↗</span></button>
             </section>
+            {showQuestions && campaign && campaign.state !== "ended" && <section id="question-overview" className="rules-card" aria-label="Challenge questions">
+              <div className="eyebrow">CHALLENGE QUESTIONS</div><h2>{campaign.state === "active" ? "Questions" : "Question preview"}</h2>
+              {campaign.state === "active"
+                ? <ol>{campaign.questions.map((question) => <li key={question.position}>{question.question_text}</li>)}</ol>
+                : <><p>Actual questions will appear when the campaign opens. The form is available during the active period.</p>
+                    <ol><li>Upcoming service guess 1</li><li>Upcoming service guess 2</li><li>Upcoming service guess 3</li><li>Logic question 1</li><li>Logic question 2</li></ol></>}
+            </section>}
             {showRules && <section className="rules-card" aria-label="Campaign rules"><div className="eyebrow">PLEASE READ BEFORE ENTERING</div><h2>Campaign rules</h2><ol>{(campaign?.rules ?? []).map((rule, index) => <li key={index}>{rule}</li>)}</ol></section>}
             {campaign?.state === "active" && <section className="form-card">
               <div className="eyebrow">YOUR ENTRY</div><h2>Join the challenge</h2>
@@ -283,6 +292,9 @@ function AdminPanel({ onBack }: { onBack: () => void }) {
   const [explanation, setExplanation] = useState("");
   const [introduction, setIntroduction] = useState("");
   const [notice, setNotice] = useState("");
+  const [activationFeedback, setActivationFeedback] = useState("");
+  const [questionFeedback, setQuestionFeedback] = useState("");
+  const [activating, setActivating] = useState(false);
   const [loading, setLoading] = useState(true);
   const [date, setDate] = useState("");
   const [tab, setTab] = useState("submissions");
@@ -337,7 +349,12 @@ function AdminPanel({ onBack }: { onBack: () => void }) {
       setNotice(response.inviteLink ? `Tracked campaign invite link: ${response.inviteLink}` : "Saved.");
       await load();
       if (tab === "winner") await loadWinner();
-    } catch (error) { setNotice(error instanceof Error ? error.message : "Request failed"); }
+      return { ok: true, message: "Saved." };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Request failed";
+      setNotice(message);
+      return { ok: false, message };
+    }
   };
   const searchSubmissions = () => {
     setPage(1);
@@ -346,6 +363,24 @@ function AdminPanel({ onBack }: { onBack: () => void }) {
   const openSubmission = async (id: string) => {
     try { setSelected(await api(`/api/admin/submissions/${id}`, {}, true)); }
     catch (error) { setNotice(error instanceof Error ? error.message : "Could not load submission"); }
+  };
+  const missingQuestions = (data?.questions ?? []).filter((item) =>
+    !item.approved || !String(item.question_text ?? "").trim() ||
+    !Array.isArray(item.private_criteria) || item.private_criteria.length === 0
+  );
+  const readyToActivate = data?.questions.length === 5 && missingQuestions.length === 0;
+  const selectQuestion = (position: number, jump = false) => {
+    const found = data?.questions.find((item) => Number(item.position) === position);
+    if (!found) return;
+    setQuestionPosition(position);
+    setQuestionText(String(found.question_text ?? ""));
+    setCriteria(Array.isArray(found.private_criteria) ? (found.private_criteria as string[]).join("\n") : "");
+    setExplanation(String(found.explanation ?? ""));
+    setQuestionFeedback("");
+    if (jump) requestAnimationFrame(() => {
+      document.getElementById("question-editor")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      document.getElementById("question-text")?.focus({ preventScroll: true });
+    });
   };
   const question = data?.questions.find((item) => item.position === questionPosition);
   const rankings = useMemo(() => list?.items ?? [], [list]);
@@ -375,9 +410,22 @@ function AdminPanel({ onBack }: { onBack: () => void }) {
         <label>Campaign introduction<textarea rows={2} value={introduction} onChange={(e) => setIntroduction(e.target.value)} /></label>
         <button className="secondary-button" onClick={() => void run("/api/admin/campaign", "PATCH", { introduction })}>Save introduction</button>
         {data.events?.length ? <div><h3>Campaign state history</h3><div className="table-scroll"><table role="table"><thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Time</th><th scope="col" role="columnheader">Event</th><th scope="col" role="columnheader">Transition</th></tr></thead><tbody role="rowgroup">{data.events.map((event) => <tr role="row" key={String(event.id)}><td role="cell" data-label="Time">{localTime(String(event.occurred_at))}</td><td role="cell" data-label="Event">{String(event.event_type)}</td><td role="cell" data-label="Transition">{String(event.previous_state)} → {String(event.next_state)}</td></tr>)}</tbody></table></div></div> : null}
-        {String(data.campaign.state) === "upcoming" && <button className="primary-button" onClick={() => {
-          if (window.confirm("Activate the campaign now?")) void run("/api/admin/campaign/activate", "POST");
-        }}>Activate when ready</button>}
+        {String(data.campaign.state) === "upcoming" && <div className="notice" role="status">
+          <strong>Opening readiness</strong>
+          {readyToActivate ? <p>All five questions are approved. The campaign can be activated.</p> :
+            <><p>Complete and approve these questions before activation.</p>
+              <div className="admin-tabs">{missingQuestions.map((item) => <button type="button" key={Number(item.position)} onClick={() => selectQuestion(Number(item.position), true)}>Edit Q{String(item.position)}</button>)}</div></>}
+          {Boolean(data.campaign.scheduled_at) && new Date(String(data.campaign.scheduled_at)).getTime() <= Date.now() &&
+            <p>The scheduled time has passed. Once the final question is approved, the campaign may open automatically. Clear the schedule first if you want to review before opening.</p>}
+          <button className="primary-button" type="button" disabled={!readyToActivate || activating} onClick={async () => {
+            if (!window.confirm("Activate the campaign now?")) return;
+            setActivating(true);
+            const result = await run("/api/admin/campaign/activate", "POST");
+            setActivationFeedback(result.ok ? "Campaign activation requested. Check the current state above." : result.message);
+            setActivating(false);
+          }}>{activating ? "Activating…" : "Activate campaign"}</button>
+          {activationFeedback && <p role="status">{activationFeedback}</p>}
+        </div>}
         {String(data.campaign.state) === "active" && <button className="danger-button" onClick={() => {
           if (window.confirm("End the active campaign now?")) void run("/api/admin/campaign/end", "POST");
         }}>End campaign early</button>}
@@ -385,26 +433,27 @@ function AdminPanel({ onBack }: { onBack: () => void }) {
       <section className="admin-card">
         <div className="eyebrow">PRIVATE QUESTION CONFIGURATION</div><h2>Approved questions and criteria</h2>
         <div className="admin-grid" aria-label="Question configuration status">
-          {data.questions.map((item) => <div key={Number(item.position)} className="small-muted">
+          {data.questions.map((item) => <button type="button" key={Number(item.position)} className="secondary-button" onClick={() => selectQuestion(Number(item.position), true)}>
             Q{String(item.position)} · {String(item.kind)} · {item.approved ? "Approved" : "Needs review"}
-          </div>)}
+          </button>)}
         </div>
-        <div className="admin-grid"><label>Question position<select value={questionPosition} onChange={(e) => {
-          const next = Number(e.target.value); setQuestionPosition(next);
-          const found = data.questions.find((item) => item.position === next);
-          setQuestionText(String(found?.question_text ?? ""));
-          setCriteria(Array.isArray(found?.private_criteria) ? (found.private_criteria as string[]).join("\n") : "");
-          setExplanation(String(found?.explanation ?? ""));
-        }}>{data.questions.map((item) => <option value={Number(item.position)} key={Number(item.position)}>Q{String(item.position)} · {String(item.kind)}</option>)}</select></label><span className="small-muted">Criteria remain server-side and are never returned to participants.</span></div>
-        <label>Question text<input value={questionText} onChange={(e) => setQuestionText(e.target.value)} /></label>
+        <div id="question-editor" className="admin-grid"><label>Question position<select value={questionPosition} onChange={(e) => selectQuestion(Number(e.target.value))}>{data.questions.map((item) => <option value={Number(item.position)} key={Number(item.position)}>Q{String(item.position)} · {String(item.kind)}</option>)}</select></label><span className="small-muted">Criteria remain server-side and are never returned to participants.</span></div>
+        <label>Question text<input id="question-text" value={questionText} onChange={(e) => setQuestionText(e.target.value)} /></label>
         <label>Accepted answers / scoring criteria (one per line)<textarea rows={3} value={criteria} onChange={(e) => setCriteria(e.target.value)} /></label>
         <label>Private explanation<input value={explanation} onChange={(e) => setExplanation(e.target.value)} placeholder="Optional private explanation" /></label>
         <div className="small-muted">Question prompts and private accepted-answer criteria are locked at opening. Keep all public campaign copy generic; never include service names or features.</div>
-        <button className="secondary-button" onClick={() => {
-          void run(`/api/admin/campaign/questions/${questionPosition}`, "PUT", {
-            questionText, privateCriteria: criteria.split("\n").map((value) => value.trim()).filter(Boolean), explanation, approved: true
+        <button className="secondary-button" type="button" onClick={async () => {
+          const privateCriteria = criteria.split("\n").map((value) => value.trim()).filter(Boolean);
+          if (!questionText.trim() || !privateCriteria.length) {
+            setQuestionFeedback("Enter the question text and at least one approved answer or criterion.");
+            return;
+          }
+          const result = await run(`/api/admin/campaign/questions/${questionPosition}`, "PUT", {
+            questionText, privateCriteria, explanation, approved: true
           });
+          setQuestionFeedback(result.ok ? `Q${questionPosition} saved and approved.` : result.message);
         }}>Save and approve criteria</button>
+        {questionFeedback && <div className="notice" role="status">{questionFeedback}</div>}
         <div className="small-muted">Opening is automatically blocked until all five questions, criteria, and approvals are complete.</div>
       </section>
       <nav className="admin-tabs" aria-label="Administration sections">
