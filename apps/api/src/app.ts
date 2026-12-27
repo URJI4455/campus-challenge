@@ -22,10 +22,9 @@ import {
 import { adminIds, config } from "./config.js";
 import { pool, withTransaction } from "./db.js";
 import { checkChannelMembership, sendEntryConfirmation, telegramApi, verifyTelegramInitData, type TelegramIdentity } from "./telegram.js";
-import { allQuestionsApproved, campaignTransition, logicQuestionTwo, logicQuestionTwoCriteria, publicQuestionText, resolveAdditionalQuestionScores } from "./campaign.js";
+import { allQuestionsApproved, campaignTransition, logicQuestionTwo, logicQuestionTwoCriteria, MINIMUM_QUALIFYING_SCORE, publicQuestionText, resolveAdditionalQuestionScores } from "./campaign.js";
 
 type AuthenticatedRequest = FastifyRequest & { telegramUser?: TelegramIdentity };
-const MINIMUM_QUALIFYING_SCORE = 3;
 const rules = [
   "The challenge is open to eligible participants who are members of the official Campus Telegram channel.",
   "Participants must join the channel before submitting. Membership is verified by the campaign server.",
