@@ -19,7 +19,7 @@ Their agreement is:
 
 How much money should C receive in total? Show how you calculate your answer.',
       private_criteria = '["ETB 240; includes ETB 200 returned contribution plus ETB 40 profit share."]'::jsonb,
-      explanation = 'Total contributions are ETB 1,000. The machine sells for ETB 1,200, so the profit is ETB 200. C contributed 20% of the total investment (200 / 1,000), so C receives 20% of the profit: ETB 40. Add C\'s original ETB 200 contribution back: ETB 240 total.',
+      explanation = 'Total contributions are ETB 1,000. The machine sells for ETB 1,200, so the profit is ETB 200. C contributed 20% of the total investment (200 / 1,000), so C receives 20% of the profit: ETB 40. Add C''s original ETB 200 contribution back: ETB 240 total.',
       approved = TRUE
   WHERE campaign_id = 1 AND position = 5;
 
