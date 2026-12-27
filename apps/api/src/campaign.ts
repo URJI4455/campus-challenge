@@ -1,5 +1,10 @@
 export type CampaignState = "upcoming" | "active" | "ended";
 export type CampaignTransition = "none" | "open" | "end";
+export const MINIMUM_QUALIFYING_SCORE = 3;
+
+export function isQualifiedScore(score: number): boolean {
+  return Number.isInteger(score) && score >= MINIMUM_QUALIFYING_SCORE;
+}
 export const logicQuestionTwo =
   "Three friends invest money to buy a machine:\n\n- A contributes ETB 500.\n- B contributes ETB 300.\n- C contributes ETB 200.\n\nThey sell the machine for ETB 1,200.\n\nTheir agreement is:\n1. Each person first gets back their original contribution.\n2. The remaining profit is divided in proportion to their original contributions.\n\nHow much money should C receive in total? Show how you calculate your answer.";
 export const logicQuestionTwoCriteria = "ETB 240; includes ETB 200 returned contribution plus ETB 40 profit share.";
