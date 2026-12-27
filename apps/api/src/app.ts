@@ -25,23 +25,23 @@ import { checkChannelMembership, sendEntryConfirmation, telegramApi, verifyTeleg
 import { allQuestionsApproved, campaignTransition, logicQuestionTwo, logicQuestionTwoCriteria, publicQuestionText, resolveAdditionalQuestionScores } from "./campaign.js";
 
 type AuthenticatedRequest = FastifyRequest & { telegramUser?: TelegramIdentity };
+const MINIMUM_QUALIFYING_SCORE = 3;
 const rules = [
-  "The challenge is open to eligible participants who can join the Campus URH Telegram channel.",
-  "Participants must be members of the channel to submit an entry; membership is verified by the campaign server.",
+  "The challenge is open to eligible participants who are members of the official Campus Telegram channel.",
+  "Participants must join the channel before submitting. Membership is verified by the campaign server.",
   "Each Telegram account may submit one entry only.",
   "An entry requires a full name, phone number, and Telegram username.",
-  "The entry has five required short-answer questions.",
-  "Each question is worth one point.",
-  "The maximum score is five points.",
+  "Each entry contains five required short-answer questions.",
+  "Each question is worth one point, giving a maximum score of five points.",
+  "Participants must score at least 3 out of 5 points to be eligible to win the prize.",
   "The challenge runs for exactly 72 hours from its actual opening time, unless ended early by the campaign administrator.",
-  "Entries are accepted only while the campaign is active.",
+  "Entries are accepted only while the campaign is active. Submissions close automatically when the campaign ends.",
   "Participants must read and agree to these rules before submitting.",
-  "The eligible participant with the highest score wins the 300 ETB prize.",
-  "If there is a tie for the highest score, the default tie-breaker is an additional question.",
-  "The prize may be divided equally among tied participants only if every tied participant agrees.",
-  "Answers and the winner will be announced at the relaunch; the reward will be provided at the release/relaunch.",
-  "Participant information may be used to administer the campaign and contact the winner, and personal data will not be disclosed publicly.",
-  "Campaign records will be retained for 30 days after reward distribution and campaign closure, subject to preserving financial or legal records."
+  "The 300 ETB prize goes to the eligible participant with the highest score, provided they meet the minimum score of 3 out of 5.",
+  "If multiple eligible participants share the highest score, an additional question is the default tie-breaking method. Further questions may be used if necessary until a unique winner is determined.",
+  "Alternatively, the prize may be divided equally among tied participants, but only if every tied participant explicitly agrees.",
+  "Answers and the winner will be announced on the official Campus Telegram channel on Campus's official relaunch day. The 300 ETB prize will be awarded that same day.",
+  "Information provided by participants will be used to administer the challenge and contact participants about their entries and the prize. Personal contact details will not be published publicly."
 ];
 
 function authHeader(request: FastifyRequest): string | undefined {
@@ -129,6 +129,7 @@ function scoreRowsSql(whereClause = "") {
   ), totals AS (
     SELECT s.id AS submission_id, s.entry_code, s.submitted_at, p.id AS participant_id,
       p.full_name, p.telegram_username, COALESCE(SUM(l.score), 0)::int AS total_score,
+      (COALESCE(SUM(l.score), 0)::int >= ${MINIMUM_QUALIFYING_SCORE}) AS qualified,
       COUNT(l.score)::int AS reviewed_questions
     FROM submissions s JOIN participants p ON p.id = s.participant_id
     LEFT JOIN latest l ON l.submission_id = s.id
@@ -735,6 +736,7 @@ export async function buildApp() {
         );
         if (!ranked.length || ranked.some((row) => row.reviewed_questions !== 5)) throw new Error("SCORES_INCOMPLETE");
         const highest = ranked[0].total_score;
+        if (highest < MINIMUM_QUALIFYING_SCORE) throw new Error("NO_QUALIFIED_PARTICIPANTS");
         const tied = ranked.filter((row) => row.total_score === highest);
         const tiedIds = new Set(tied.map((row) => Number(row.participant_id)));
         const { rows: [priorTie] } = await client.query(
@@ -760,6 +762,7 @@ export async function buildApp() {
       const message = error instanceof Error ? error.message : "";
       if (message === "TIE_PARTICIPANTS_MISMATCH") return reply.code(409).send({ error: "Tie participants changed or do not match" });
       if (message === "SCORES_INCOMPLETE") return reply.code(409).send({ error: "Review all questions for every submission before resolving the winner" });
+      if (message === "NO_QUALIFIED_PARTICIPANTS") return reply.code(409).send({ error: "No participant reached the minimum qualifying score of 3 out of 5" });
       if (message === "WINNER_ALREADY_SELECTED") return reply.code(409).send({ error: "A winner has already been resolved" });
       if (message === "TIE_DECISION_PENDING") return reply.code(409).send({ error: "Resolve the existing tie decision first" });
       if (message === "CAMPAIGN_NOT_ENDED") return reply.code(409).send({ error: "Winner resolution is available after the campaign ends" });
@@ -798,6 +801,7 @@ export async function buildApp() {
       );
       if (!ranked.length || ranked.some((row) => row.reviewed_questions !== 5)) throw new Error("SCORES_INCOMPLETE");
       const highest = ranked[0].total_score;
+      if (highest < MINIMUM_QUALIFYING_SCORE) throw new Error("NO_QUALIFIED_PARTICIPANTS");
       const currentTopIds = new Set(ranked.filter((row) => row.total_score === highest).map((row) => Number(row.participant_id)));
       const { rows: [priorTie] } = await client.query(
         `SELECT result FROM tie_decisions WHERE campaign_id = 1 AND id < $1 AND status = 'resolved'
@@ -862,6 +866,7 @@ export async function buildApp() {
       if (reason === "TIE_RESULT_REQUIRED" || reason === "TIE_WINNER_REQUIRED") return reply.code(409).send({ error: "The additional question must produce exactly one winner" });
       if (reason === "WINNER_ALREADY_SELECTED") return reply.code(409).send({ error: "A winner has already been resolved" });
       if (reason === "SCORES_INCOMPLETE") return reply.code(409).send({ error: "Review all submissions before resolving a tie" });
+      if (reason === "NO_QUALIFIED_PARTICIPANTS") return reply.code(409).send({ error: "No participant reached the minimum qualifying score of 3 out of 5" });
       if (reason === "CAMPAIGN_NOT_ENDED") return reply.code(409).send({ error: "Winner resolution is available after the campaign ends" });
       throw error;
     }
@@ -885,11 +890,11 @@ export async function buildApp() {
     const lastUnresolvedTie = ties.rows.find((decision) => decision.result?.outcome === "no_unique_winner");
     const eligibleParticipantIds = lastUnresolvedTie
       ? lastUnresolvedTie.result.nextTieParticipants
-      : ranking.rows.length
+      : ranking.rows.length && ranking.rows[0].total_score >= MINIMUM_QUALIFYING_SCORE
         ? ranking.rows.filter((row) => row.total_score === ranking.rows[0].total_score).map((row) => Number(row.participant_id))
         : [];
     return reply.send({
-      tieDecisions: ties.rows, rewards: rewards.rows, rankings: ranking.rows, winners: winners.rows, eligibleParticipantIds
+      tieDecisions: ties.rows, rewards: rewards.rows, rankings: ranking.rows, winners: winners.rows, eligibleParticipantIds, minimumQualifyingScore: MINIMUM_QUALIFYING_SCORE
     });
   });
 
@@ -909,6 +914,7 @@ export async function buildApp() {
         return { error: "Review all submissions before selecting a winner" };
       }
       const highest = ranked[0].total_score;
+      if (highest < MINIMUM_QUALIFYING_SCORE) return { error: "No participant reached the minimum qualifying score of 3 out of 5" };
       const topGroup = ranked.filter((row) => row.total_score === highest);
       if (topGroup.length !== 1 || Number(topGroup[0].participant_id) !== body.participantId) {
         return { error: "Winner selection is limited to the sole highest-scoring participant; resolve ties first" };
