@@ -90,7 +90,17 @@ export function App() {
   const [profile, setProfile] = useState({ fullName: "", phone: "", telegramUsername: "" });
   const [tieAnswer, setTieAnswer] = useState("");
   const [agreed, setAgreed] = useState(false);
-  const isAdminPage = window.location.pathname.startsWith("/admin");
+  const [isAdminPage, setIsAdminPage] = useState(() => window.location.pathname.startsWith("/admin"));
+  const navigateView = (admin: boolean) => {
+    window.history.pushState(null, "", admin ? "/admin" : "/");
+    setIsAdminPage(admin);
+    window.scrollTo(0, 0);
+  };
+  useEffect(() => {
+    const onPopState = () => setIsAdminPage(window.location.pathname.startsWith("/admin"));
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   useEffect(() => {
     const webApp = window.Telegram?.WebApp;
@@ -176,14 +186,15 @@ export function App() {
   return (
     <div className={dark ? "app dark" : "app light"}>
       <header className="topbar">
-        <a className="brand" href="/" aria-label="Campus Challenge home"><img className="campus-logo" src="/campus-logo.png" alt="Campus" /><span>Challenge</span></a>
+        <a className="brand" href="/" onClick={(event) => { event.preventDefault(); navigateView(false); }} aria-label="Campus Challenge home"><img className="campus-logo" src="/campus-logo.png" alt="Campus" /><span>Challenge</span></a>
         <div className="header-actions">
+          {window.Telegram?.WebApp?.initData && !isAdminPage && <a className="text-button" href="/admin" onClick={(event) => { event.preventDefault(); navigateView(true); }}>Administration</a>}
           <span className={`state-badge ${campaign?.state ?? "upcoming"}`}>{campaign?.state ?? "loading"}</span>
           <button className="icon-button" type="button" onClick={() => setDark(!dark)} aria-label={`Switch to ${dark ? "light" : "dark"} theme`}>{dark ? "☀" : "☾"}</button>
         </div>
       </header>
       {isAdminPage
-        ? <AdminPanel />
+        ? <AdminPanel onBack={() => navigateView(false)} />
         : <main className="main-content">
             <section className="hero">
               <div className="eyebrow">ONE CAMPAIGN · ONE WINNER</div>
@@ -257,7 +268,7 @@ type AdminCampaign = { campaign: Record<string, unknown>; questions: Array<Recor
 type SubmissionList = { items: Array<Record<string, unknown>>; total: number; page: number; pageSize: number };
 type AdminOverview = { submissionCount: number; fullyReviewedCount: number; topScore: number };
 
-function AdminPanel() {
+function AdminPanel({ onBack }: { onBack: () => void }) {
   const [data, setData] = useState<AdminCampaign | null>(null);
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [list, setList] = useState<SubmissionList | null>(null);
@@ -341,9 +352,9 @@ function AdminPanel() {
 
   if (loading) return <main className="admin-wrap"><div className="loading">Loading admin…</div></main>;
   return <main className="admin-wrap">
-    <div className="admin-title"><div><div className="eyebrow">RESTRICTED ACCESS</div><h1>Campaign administration</h1></div><a className="text-button" href="/">← Participant view</a></div>
+    <div className="admin-title"><div><div className="eyebrow">RESTRICTED ACCESS</div><h1>Campaign administration</h1></div><a className="text-button" href="/" onClick={(event) => { event.preventDefault(); onBack(); }}>← Participant view</a></div>
     {notice && <div className="notice" role="status">{notice}</div>}
-    {!token && <div className="notice">Telegram Mini App authentication required.</div>}
+    {!token && <div className="notice">Open the challenge through the Telegram bot, then choose Administration to view the five question slots. This page cannot load private questions in a regular browser.</div>}
     {data && <>
       <section className="admin-card"><div className="eyebrow">CAMPAIGN OVERVIEW</div><div className="admin-grid">
         <div><strong>{overview?.submissionCount ?? 0}</strong><div className="small-muted">Entries</div></div>
@@ -373,6 +384,11 @@ function AdminPanel() {
       </section>
       <section className="admin-card">
         <div className="eyebrow">PRIVATE QUESTION CONFIGURATION</div><h2>Approved questions and criteria</h2>
+        <div className="admin-grid" aria-label="Question configuration status">
+          {data.questions.map((item) => <div key={Number(item.position)} className="small-muted">
+            Q{String(item.position)} · {String(item.kind)} · {item.approved ? "Approved" : "Needs review"}
+          </div>)}
+        </div>
         <div className="admin-grid"><label>Question position<select value={questionPosition} onChange={(e) => {
           const next = Number(e.target.value); setQuestionPosition(next);
           const found = data.questions.find((item) => item.position === next);
