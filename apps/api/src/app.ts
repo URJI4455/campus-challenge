@@ -22,7 +22,7 @@ import {
 import { adminIds, config } from "./config.js";
 import { pool, withTransaction } from "./db.js";
 import { checkChannelMembership, sendEntryConfirmation, telegramApi, verifyTelegramInitData, type TelegramIdentity } from "./telegram.js";
-import { allQuestionsApproved, campaignTransition, logicQuestionTwo, publicQuestionText, resolveAdditionalQuestionScores } from "./campaign.js";
+import { allQuestionsApproved, campaignTransition, logicQuestionTwo, logicQuestionTwoCriteria, publicQuestionText, resolveAdditionalQuestionScores } from "./campaign.js";
 
 type AuthenticatedRequest = FastifyRequest & { telegramUser?: TelegramIdentity };
 const rules = [
@@ -456,7 +456,7 @@ export async function buildApp() {
     }
     const update = parsed.data;
     if (position === 5 && (update.questionText !== logicQuestionTwo ||
-        update.privateCriteria.length !== 1 || update.privateCriteria[0] !== "4")) {
+        update.privateCriteria.length !== 1 || update.privateCriteria[0] !== logicQuestionTwoCriteria)) {
       return reply.code(400).send({ error: "Question 5 must retain its approved text and answer key" });
     }
     const result = await withTransaction(async (client) => {

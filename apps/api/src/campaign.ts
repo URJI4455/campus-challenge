@@ -1,7 +1,8 @@
 export type CampaignState = "upcoming" | "active" | "ended";
 export type CampaignTransition = "none" | "open" | "end";
 export const logicQuestionTwo =
-  "A bag contains 3 red balls, 3 blue balls, and 3 green balls. Without looking, what is the minimum number of balls you must take to guarantee that at least two balls have the same color?";
+  "Three friends invest money to buy a machine:\n\n- A contributes ETB 500.\n- B contributes ETB 300.\n- C contributes ETB 200.\n\nThey sell the machine for ETB 1,200.\n\nTheir agreement is:\n1. Each person first gets back their original contribution.\n2. The remaining profit is divided in proportion to their original contributions.\n\nHow much money should C receive in total? Show how you calculate your answer.";
+export const logicQuestionTwoCriteria = "ETB 240; includes ETB 200 returned contribution plus ETB 40 profit share.";
 
 export function publicQuestionText(position: number, configuredText: string | null): string | null {
   if (position >= 1 && position <= 3) {

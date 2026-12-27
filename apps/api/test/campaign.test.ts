@@ -5,6 +5,7 @@ import {
   campaignEnd,
   campaignTransition,
   logicQuestionTwo,
+  logicQuestionTwoCriteria,
   publicQuestionText,
   resolveAdditionalQuestionScores
 } from "../src/campaign.js";
@@ -61,4 +62,7 @@ test("public service prompts do not expose configured prompts and logic question
   assert.match(publicQuestionText(1, "private service name") ?? "", /Guess 1 of 3/);
   assert.doesNotMatch(publicQuestionText(2, "private feature") ?? "", /private feature/i);
   assert.equal(publicQuestionText(5, "edited question"), logicQuestionTwo);
+  assert.match(logicQuestionTwo, /ETB 1,200/);
+  assert.match(logicQuestionTwo, /How much money should C receive in total\? Show how you calculate your answer\./);
+  assert.equal(logicQuestionTwoCriteria, "ETB 240; includes ETB 200 returned contribution plus ETB 40 profit share.");
 });
