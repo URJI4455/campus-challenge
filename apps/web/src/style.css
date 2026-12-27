@@ -47,3 +47,10 @@ input:focus,textarea:focus,select:focus { border-color: var(--accent)!important;
 @media(max-width:720px) {
   .topbar { height: 66px; padding: 0 18px; }.main-content { padding: 27px 16px 20px; grid-template-columns: 1fr; gap: 17px; }.hero { padding: 12px 5px 0; }.hero h1 { font-size: 43px; }.prize-card { margin-top: 23px; }.campaign-card,.form-card,.rules-card { padding: 19px; }.form-grid,.admin-grid { grid-template-columns: 1fr; }.rules-card,.form-card,.notice { grid-column: 1; }.main-content footer { grid-column: 1; gap: 10px; flex-direction: column; }.admin-wrap { padding: 27px 14px 50px; }.admin-title { align-items: flex-start; flex-direction: column; }.admin-card { padding: 18px; }.danger-button { margin: 0; }.search-row { align-items: stretch; }.search-row input { min-width: 0; }
 }
+
+.campus-logo {
+  display: block;
+  width: 108px;
+  height: auto;
+  border-radius: 5px;
+}

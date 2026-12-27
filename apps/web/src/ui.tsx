@@ -175,7 +175,7 @@ export function App() {
   return (
     <div className={dark ? "app dark" : "app light"}>
       <header className="topbar">
-        <a className="brand" href="/" aria-label="Campus Challenge home"><span>Campus<br />Challenge</span></a>
+        <a className="brand" href="/" aria-label="Campus Challenge home"><img className="campus-logo" src="/campus-logo.png" alt="Campus" /><span>Challenge</span></a>
         <div className="header-actions">
           <span className={`state-badge ${campaign?.state ?? "upcoming"}`}>{campaign?.state ?? "loading"}</span>
           <button className="icon-button" type="button" onClick={() => setDark(!dark)} aria-label={`Switch to ${dark ? "light" : "dark"} theme`}>{dark ? "☀" : "☾"}</button>
@@ -222,6 +222,7 @@ export function App() {
                         <label>Telegram username<input required maxLength={32} placeholder="@username" value={profile.telegramUsername} onChange={(e) => setProfile({ ...profile, telegramUsername: e.target.value })} /></label>
                         {campaign.questions.map((question, index) => <label key={question.position}><span className="question-label">Question {index + 1}</span>{question.question_text}<textarea required rows={3} maxLength={500} value={answers[index]} onChange={(e) => setAnswers(answers.map((answer, i) => i === index ? e.target.value : answer))} /></label>)}
                         <label className="agreement"><input type="checkbox" required checked={agreed} onChange={(e) => setAgreed(e.target.checked)} /><span>{agreementText}</span></label>
+                        <details><summary>Read campaign rules</summary><ol>{(campaign.rules ?? []).map((rule, index) => <li key={index}>{rule}</li>)}</ol></details>
                         <button className="primary-button submit-button" disabled={submitting}>{submitting ? "Submitting…" : "Submit my entry"}</button>
                       </form>}
             </section>}
@@ -256,6 +257,7 @@ function AdminPanel() {
   const [list, setList] = useState<SubmissionList | null>(null);
   const [search, setSearch] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [sort, setSort] = useState("newest");
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Record<string, unknown> | null>(null);
   const [questionPosition, setQuestionPosition] = useState(1);
@@ -281,7 +283,7 @@ function AdminPanel() {
     try {
       const [admin, submissions, summary] = await Promise.all([
         api<AdminCampaign>("/api/admin/campaign", {}, true),
-        api<SubmissionList>(`/api/admin/submissions?page=${page}&pageSize=25&search=${encodeURIComponent(searchQuery)}`, {}, true),
+        api<SubmissionList>(`/api/admin/submissions?page=${page}&pageSize=25&search=${encodeURIComponent(searchQuery)}&sort=${sort}`, {}, true),
         api<AdminOverview>("/api/admin/overview", {}, true)
       ]);
       setData(admin);
@@ -301,7 +303,7 @@ function AdminPanel() {
     } finally {
       setLoading(false);
     }
-  }, [page, searchQuery]);
+  }, [page, searchQuery, sort]);
   useEffect(() => {
     if (!token) { setLoading(false); setNotice("Open this admin page from an allowlisted Telegram account in the Mini App."); return; }
     void load();
@@ -356,6 +358,9 @@ function AdminPanel() {
         <label>Campaign introduction<textarea rows={2} value={introduction} onChange={(e) => setIntroduction(e.target.value)} /></label>
         <button className="secondary-button" onClick={() => void run("/api/admin/campaign", "PATCH", { introduction })}>Save introduction</button>
         {data.events?.length ? <div><h3>Campaign state history</h3><div className="table-scroll"><table><thead><tr><th>Time</th><th>Event</th><th>Transition</th></tr></thead><tbody>{data.events.map((event) => <tr key={String(event.id)}><td>{localTime(String(event.occurred_at))}</td><td>{String(event.event_type)}</td><td>{String(event.previous_state)} → {String(event.next_state)}</td></tr>)}</tbody></table></div></div> : null}
+        {String(data.campaign.state) === "upcoming" && <button className="primary-button" onClick={() => {
+          if (window.confirm("Activate the campaign now?")) void run("/api/admin/campaign/activate", "POST");
+        }}>Activate when ready</button>}
         {String(data.campaign.state) === "active" && <button className="danger-button" onClick={() => {
           if (window.confirm("End the active campaign now?")) void run("/api/admin/campaign/end", "POST");
         }}>End campaign early</button>}
@@ -367,6 +372,7 @@ function AdminPanel() {
           const found = data.questions.find((item) => item.position === next);
           setQuestionText(String(found?.question_text ?? ""));
           setCriteria(Array.isArray(found?.private_criteria) ? (found.private_criteria as string[]).join("\n") : "");
+          setExplanation(String(found?.explanation ?? ""));
         }}>{data.questions.map((item) => <option value={Number(item.position)} key={Number(item.position)}>Q{String(item.position)} · {String(item.kind)}</option>)}</select></label><span className="small-muted">Criteria remain server-side and are never returned to participants.</span></div>
         <label>Question text<input value={questionText} onChange={(e) => setQuestionText(e.target.value)} /></label>
         <label>Accepted answers / scoring criteria (one per line)<textarea rows={3} value={criteria} onChange={(e) => setCriteria(e.target.value)} /></label>
@@ -384,9 +390,10 @@ function AdminPanel() {
       </nav>
       {tab === "submissions" && <section className="admin-card"><div className="card-heading"><div><div className="eyebrow">ALL ENTRIES · {list?.total ?? 0}</div><h2>Submissions</h2></div></div>
         <div className="search-row"><input placeholder="Search name, username, entry ID" value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void searchSubmissions(); }} /><button className="secondary-button" onClick={() => void searchSubmissions()}>Search</button></div>
+        <label>Submission order<select value={sort} onChange={(e) => { setPage(1); setSort(e.target.value); }}><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></label>
         <div className="table-scroll"><table><thead><tr><th>Entry</th><th>Name</th><th>Participant ID</th><th>Score</th><th>Submitted (EAT)</th></tr></thead><tbody>{list?.items.map((entry) => <tr key={String(entry.submission_id)} onClick={() => void openSubmission(String(entry.submission_id))}><td><button className="table-link">{String(entry.entry_code)}</button></td><td>{String(entry.full_name)}</td><td>{String(entry.participant_id)}</td><td>{String(entry.total_score)}/5 · {String(entry.reviewed_questions)}/5</td><td>{localTime(String(entry.submitted_at))}</td></tr>)}</tbody></table></div>
         <div className="search-row"><button className="secondary-button" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button><span className="small-muted">Page {page} · {list?.total ?? 0} total entries</span><button className="secondary-button" disabled={page * (list?.pageSize ?? 25) >= (list?.total ?? 0)} onClick={() => setPage(page + 1)}>Next</button></div>
-        {selected && <div className="detail-panel"><button className="text-button" onClick={() => setSelected(null)}>Close details ×</button><h3>{String((selected.submission as Record<string, unknown>).entry_code)} · {String((selected.submission as Record<string, unknown>).full_name)}</h3><p>{String((selected.submission as Record<string, unknown>).phone)} · @{String((selected.submission as Record<string, unknown>).telegram_username)}</p><p>Submitted: {localTime(String((selected.submission as Record<string, unknown>).submitted_at))}</p>
+        {selected && <div className="detail-panel"><button className="text-button" onClick={() => setSelected(null)}>Close details ×</button><h3>{String((selected.submission as Record<string, unknown>).entry_code)} · {String((selected.submission as Record<string, unknown>).full_name)}</h3><p>{String((selected.submission as Record<string, unknown>).phone)} · @{String((selected.submission as Record<string, unknown>).telegram_username)}</p><p>Telegram ID: {String((selected.submission as Record<string, unknown>).telegram_user_id)}</p><p>Agreement: {String((selected.submission as Record<string, unknown>).agreement_text)} · {localTime(String((selected.submission as Record<string, unknown>).agreement_accepted_at))}</p><p>Submitted: {localTime(String((selected.submission as Record<string, unknown>).submitted_at))}</p>
           <h4>Score review history</h4>{((selected.scoreHistory ?? []) as Array<Record<string, unknown>>).length === 0
             ? <p className="small-muted">No scores have been recorded.</p>
             : <div className="table-scroll"><table><thead><tr><th>Question</th><th>Score</th><th>Reviewer ID</th><th>Reviewed (EAT)</th><th>Notes</th></tr></thead><tbody>{((selected.scoreHistory ?? []) as Array<Record<string, unknown>>).map((item) =>
@@ -521,6 +528,8 @@ function RetentionPanel() {
   const [outcome, setOutcome] = useState("retain");
   const [notes, setNotes] = useState("");
   const [error, setError] = useState("");
+  const [participantId, setParticipantId] = useState("");
+  const [confirmation, setConfirmation] = useState("");
   const load = useCallback(async () => {
     try { setData(await api("/api/admin/retention", {}, true)); }
     catch (reason) { setError(reason instanceof Error ? reason.message : "Retention review unavailable"); }
@@ -544,6 +553,18 @@ function RetentionPanel() {
     <label>Review outcome<select value={outcome} onChange={(e) => setOutcome(e.target.value)}><option value="retain">Retain records</option><option value="preserve_financial_or_legal_records">Preserve financial/legal records</option><option value="approved_manual_review">Manual retention action reviewed</option></select></label>
     <label>Review notes<textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
     <button className="secondary-button" disabled={!notes.trim()} onClick={() => void saveReview()}>Record audited review (no deletion)</button>
+    <h3>Remove participant contact details</h3>
+    <p>After the retention period and an approved manual review, remove contact details for one participant. Answers, payment records and audit history remain for separate review.</p>
+    <label>Participant database ID<input value={participantId} onChange={(e) => setParticipantId(e.target.value)} /></label>
+    <label>Type REMOVE CONTACT DETAILS<input value={confirmation} onChange={(e) => setConfirmation(e.target.value)} /></label>
+    <button className="danger-button" disabled={!/^\d+$/.test(participantId) || confirmation !== "REMOVE CONTACT DETAILS"} onClick={async () => {
+      if (!window.confirm("Permanently remove this participant's contact details?")) return;
+      try {
+        await api("/api/admin/retention/remove-contact", { method: "POST", body: JSON.stringify({ participantId: Number(participantId), confirmation }) }, true);
+        setParticipantId(""); setConfirmation(""); setError("Contact details removed.");
+      } catch (reason) { setError(reason instanceof Error ? reason.message : "Removal failed"); }
+    }}>Remove contact details</button>
     <h3>Prior reviews</h3><div className="table-scroll"><table><thead><tr><th>Time</th><th>Admin</th><th>Outcome</th><th>Notes</th></tr></thead><tbody>{reviews.map((review) => <tr key={String(review.id)}><td>{localTime(String(review.reviewed_at))}</td><td>{String(review.reviewed_by)}</td><td>{String(review.outcome)}</td><td>{String(review.notes)}</td></tr>)}</tbody></table></div>
   </section>;
 }
+

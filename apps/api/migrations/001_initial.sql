@@ -219,7 +219,4 @@ CREATE TABLE admin_audit_logs (
 );
 CREATE INDEX admin_audit_logs_created_idx ON admin_audit_logs (created_at DESC);
 
-CREATE TABLE schema_migrations (
-  filename TEXT PRIMARY KEY,
-  applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
+

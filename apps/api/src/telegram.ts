@@ -58,6 +58,7 @@ export async function checkChannelMembership(userId: number): Promise<boolean> {
 }
 
 export async function sendEntryConfirmation(chatId: number, entryCode: string): Promise<void> {
-  const text = `Congratulations! Your Campus 300 ETB Challenge entry has been submitted successfully.\n\nEntry ID: ${entryCode}\n\nKeep this ID for your records. Winners will be announced at the relaunch.`;
+  const text = `✅ Your entry has been submitted successfully!\n\nThank you for participating in the Campus 300 ETB Challenge.\n\nYour Entry ID: ${entryCode}\n\nYour answers have been recorded successfully.\n\nYou cannot submit another entry using this Telegram account.\n\nStay connected to the official Campus Telegram channel for the results and relaunch announcement.`;
   await telegramApi("sendMessage", { chat_id: chatId, text });
 }
+

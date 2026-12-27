@@ -364,7 +364,7 @@ export async function buildApp() {
     const update = request.body as {
       message?: { text?: string; chat: { id: number } };
       my_chat_member?: { chat: { id: number }; from: { id: number }; old_chat_member: { status: string }; new_chat_member: { status: string } };
-      chat_member?: { chat: { id: number }; old_chat_member: { status: string }; new_chat_member: { status: string; is_member?: boolean; user: { id: number } }; invite_link?: { invite_link: string; name?: string } };
+      chat_member?: { date: number; chat: { id: number }; old_chat_member: { status: string; is_member?: boolean }; new_chat_member: { status: string; is_member?: boolean; user: { id: number } }; invite_link?: { invite_link: string; name?: string } };
     };
     const change = update.chat_member ?? update.my_chat_member;
     if (change && String(change.chat.id) === config.TELEGRAM_CHANNEL_ID) {
@@ -375,13 +375,14 @@ export async function buildApp() {
       const activeStatuses = ["member", "administrator", "creator"];
       const newMember = activeStatuses.includes(change.new_chat_member.status) ||
         (change.new_chat_member.status === "restricted" && update.chat_member?.new_chat_member.is_member === true);
-      const wasMember = activeStatuses.includes(change.old_chat_member.status) || change.old_chat_member.status === "restricted";
+      const wasMember = activeStatuses.includes(change.old_chat_member.status) ||
+        (change.old_chat_member.status === "restricted" && update.chat_member?.old_chat_member.is_member === true);
       await pool.query(
-        `INSERT INTO membership_events (telegram_user_id, old_status, new_status, new_is_member, invite_link, is_campaign_invite)
-         VALUES ($1, $2, $3, $4, $5, $6)`,
+        `INSERT INTO membership_events (telegram_user_id, old_status, new_status, new_is_member, invite_link, is_campaign_invite, observed_at)
+         VALUES ($1, $2, $3, $4, $5, $6, COALESCE(to_timestamp($7::double precision), now()))`,
         [affectedUserId, change.old_chat_member.status, change.new_chat_member.status,
           change.new_chat_member.status === "restricted" ? update.chat_member?.new_chat_member.is_member ?? null : newMember,
-          invite ?? null, Boolean(knownInvite?.rowCount && !wasMember && newMember)]
+          invite ?? null, Boolean(knownInvite?.rowCount && !wasMember && newMember), update.chat_member?.date ?? null]
       );
       return reply.send({ ok: true });
     }
@@ -430,7 +431,7 @@ export async function buildApp() {
     const patch = parsed.data;
     const result = await withTransaction(async (client) => {
       const { rows: [campaign] } = await client.query("SELECT * FROM campaigns WHERE id = 1 FOR UPDATE");
-      if (campaign.state === "active" || campaign.state === "ended") throw new Error("CAMPAIGN_FROZEN");
+      if (campaign.state !== "upcoming" && (Object.hasOwn(patch, "scheduledAt") || Object.hasOwn(patch, "introduction"))) throw new Error("CAMPAIGN_FROZEN");
       return client.query(
         `UPDATE campaigns SET
          scheduled_at = CASE WHEN $1::boolean THEN $2::timestamptz ELSE scheduled_at END,
@@ -476,6 +477,22 @@ export async function buildApp() {
       questionText: update.questionText, criteriaCount: update.privateCriteria.length
     });
     return reply.send(result.rows[0]);
+  });
+
+  app.post("/api/admin/campaign/activate", { preHandler: requireAdmin }, async (request: AuthenticatedRequest, reply) => {
+    const result = await withTransaction(async (client) => {
+      const { rows: [campaign] } = await client.query("SELECT state FROM campaigns WHERE id = 1 FOR UPDATE");
+      if (campaign.state !== "upcoming") return { error: "Only an upcoming campaign can be activated" };
+      const { rows: questions } = await client.query(
+        "SELECT question_text, private_criteria, approved FROM campaign_questions WHERE campaign_id = 1 ORDER BY position"
+      );
+      if (!allQuestionsApproved(questions)) return { error: "Approve all five questions before activation" };
+      await client.query("UPDATE campaigns SET scheduled_at = now(), updated_at = now() WHERE id = 1");
+      return { campaign: await ensureCampaignState(client) };
+    });
+    if ("error" in result) return reply.code(409).send(result);
+    await writeAudit(request.telegramUser!.id, "campaign.activated", "campaign", "1", result.campaign);
+    return reply.send(result);
   });
 
   app.post("/api/admin/campaign/end", { preHandler: requireAdmin }, async (request: AuthenticatedRequest, reply) => {
@@ -537,10 +554,11 @@ export async function buildApp() {
   app.get("/api/admin/retention", { preHandler: requireAdmin }, async (_request, reply) => {
     const { rows: [retention] } = await pool.query(
       `WITH paid AS (
-         SELECT ws.participant_id, MAX(r.paid_at) AS paid_at
-         FROM winner_selections ws LEFT JOIN rewards r
+          SELECT ws.participant_id, CASE WHEN COALESCE(SUM(r.amount_etb), 0) >= COALESCE((td.result->>'amountEach')::numeric, 300)
+            THEN MAX(r.paid_at) ELSE NULL END AS paid_at
+          FROM winner_selections ws LEFT JOIN tie_decisions td ON td.id = ws.tie_decision_id LEFT JOIN rewards r
            ON r.campaign_id = ws.campaign_id AND r.participant_id = ws.participant_id AND r.status = 'paid'
-         WHERE ws.campaign_id = 1 GROUP BY ws.participant_id
+          WHERE ws.campaign_id = 1 GROUP BY ws.participant_id, td.result
        ), distribution AS (
          SELECT COUNT(*)::int AS winners, COUNT(paid_at)::int AS paid_winners, MAX(paid_at) AS latest_paid_at FROM paid
        )
@@ -574,15 +592,63 @@ export async function buildApp() {
     return reply.code(201).send(review);
   });
 
+  app.post("/api/admin/retention/remove-contact", { preHandler: requireAdmin }, async (request: AuthenticatedRequest, reply) => {
+    const body = request.body as { participantId?: unknown; confirmation?: unknown } | null;
+    if (!body || typeof body.participantId !== "number" || !Number.isSafeInteger(body.participantId) ||
+        body.participantId < 1 || body.confirmation !== "REMOVE CONTACT DETAILS") {
+      return reply.code(400).send({ error: "A participant ID and explicit confirmation are required" });
+    }
+    const participantId = body.participantId;
+    const result = await withTransaction(async (client) => {
+      await client.query("SELECT id FROM campaigns WHERE id = 1 FOR UPDATE");
+      const { rows: [eligible] } = await client.query(
+        `WITH paid AS (
+           SELECT ws.participant_id, COALESCE(SUM(r.amount_etb), 0) AS amount, MAX(r.paid_at) AS paid_at,
+             COALESCE((td.result->>'amountEach')::numeric, 300) AS expected
+           FROM winner_selections ws LEFT JOIN tie_decisions td ON td.id = ws.tie_decision_id
+           LEFT JOIN rewards r ON r.campaign_id = ws.campaign_id AND r.participant_id = ws.participant_id AND r.status = 'paid'
+           WHERE ws.campaign_id = 1 GROUP BY ws.participant_id, td.result
+         )
+         SELECT 1 FROM campaigns c WHERE c.id = 1 AND c.state = 'ended' AND c.ended_at IS NOT NULL
+           AND EXISTS (SELECT 1 FROM paid) AND NOT EXISTS (SELECT 1 FROM paid WHERE amount < expected OR paid_at IS NULL)
+           AND GREATEST(c.ended_at, (SELECT MAX(paid_at) FROM paid)) + interval '30 days' <= now()
+           AND EXISTS (SELECT 1 FROM retention_reviews WHERE campaign_id = 1 AND outcome = 'approved_manual_review'
+             AND reviewed_at >= GREATEST(c.ended_at, (SELECT MAX(paid_at) FROM paid)) + interval '30 days')`
+      );
+      if (!eligible) return { error: "A completed distribution, elapsed retention period and approved review are required" };
+      const { rows: [participant] } = await client.query(
+        `SELECT p.id, p.telegram_user_id FROM participants p JOIN submissions s ON s.participant_id = p.id
+         WHERE p.id = $1 AND s.campaign_id = 1 AND p.personal_data_removed_at IS NULL FOR UPDATE OF p`, [participantId]
+      );
+      if (!participant) return { error: "Participant not found or contact details already removed" };
+      const anonymousId = -Number(participant.id);
+      await client.query("UPDATE membership_events SET telegram_user_id = $1 WHERE telegram_user_id = $2", [anonymousId, participant.telegram_user_id]);
+      await client.query("UPDATE membership_baselines SET telegram_user_id = $1 WHERE telegram_user_id = $2 AND campaign_id = 1", [anonymousId, participant.telegram_user_id]);
+      await client.query(
+        `UPDATE participants SET telegram_user_id = $2, full_name = $3, phone = 'Removed',
+         telegram_username = $4, personal_data_removed_at = now() WHERE id = $1`,
+        [participantId, anonymousId, `Removed participant #${participantId}`, `removed_${participantId}`]
+      );
+      await client.query(
+        `INSERT INTO admin_audit_logs (admin_telegram_id, action, entity_type, entity_id, details)
+         VALUES ($1, 'participant.contact_removed', 'participant', $2, '{"scope":"contact and Telegram identifiers"}'::jsonb)`,
+        [request.telegramUser!.id, String(participantId)]
+      );
+      return { removed: true };
+    });
+    if ("error" in result) return reply.code(409).send(result);
+    return reply.send(result);
+  });
+
   app.get("/api/admin/submissions", { preHandler: requireAdmin }, async (request, reply) => {
-    const query = request.query as { page?: string; pageSize?: string; search?: string };
+    const query = request.query as { page?: string; pageSize?: string; search?: string; sort?: string };
     const page = Math.max(1, Math.min(10000, Number(query.page) || 1));
     const pageSize = Math.max(1, Math.min(100, Number(query.pageSize) || 25));
     const search = (query.search ?? "").trim().slice(0, 120);
     const result = await pool.query(
       `SELECT * FROM (${scoreRowsSql("WHERE s.campaign_id = 1")}) ranked
        WHERE ($1 = '' OR full_name ILIKE '%' || $1 || '%' OR telegram_username ILIKE '%' || $1 || '%' OR entry_code ILIKE '%' || $1 || '%')
-       ORDER BY total_score DESC, submitted_at ASC LIMIT $2 OFFSET $3`,
+       ORDER BY ${query.sort === "oldest" ? "submitted_at ASC" : query.sort === "newest" ? "submitted_at DESC" : "total_score DESC, submitted_at ASC"}, submission_id ASC LIMIT $2 OFFSET $3`,
       [search, pageSize, (page - 1) * pageSize]
     );
     const count = await pool.query(
@@ -904,24 +970,36 @@ export async function buildApp() {
         "SELECT method, tie_decision_id FROM winner_selections WHERE campaign_id = 1 AND participant_id = $1 LIMIT 1", [body.participantId]
       );
       if (!winner) return { error: "Rewards can only be recorded for a resolved winner" };
+      if (winner.method !== "unanimous_split" && body.amountEtb !== 300) {
+        return { error: "The winner's reward must be 300 ETB" };
+      }
       if (winner.method === "unanimous_split") {
         const { rows: [decision] } = await client.query("SELECT result->>'amountEach' AS amount_each FROM tie_decisions WHERE id = $1", [winner.tie_decision_id]);
         if (Math.abs(body.amountEtb - Number(decision.amount_each)) > 0.0000005) {
           return { error: `This equal-split winner's recorded reward must be ${decision.amount_each} ETB` };
         }
       }
-      const { rows: [total] } = await client.query(
-        "SELECT COALESCE(SUM(amount_etb), 0)::numeric AS amount FROM rewards WHERE campaign_id = 1 AND status <> 'cancelled'"
+      const { rows: [existing] } = await client.query(
+        "SELECT id, status FROM rewards WHERE campaign_id = 1 AND participant_id = $1 AND status <> 'cancelled' ORDER BY id DESC LIMIT 1 FOR UPDATE",
+        [body.participantId]
       );
-      if (Number(total.amount) + body.amountEtb > 300) {
+      if (existing?.status === "paid") return { error: "This winner's reward is already marked paid" };
+      const { rows: [total] } = await client.query(
+        "SELECT COALESCE(SUM(amount_etb), 0)::numeric AS amount FROM rewards WHERE campaign_id = 1 AND status <> 'cancelled' AND ($1::bigint IS NULL OR id <> $1)",
+        [existing?.id ?? null]
+      );
+      if (body.status !== "cancelled" && Number(total.amount) + body.amountEtb > 300) {
         return { error: "Recorded rewards cannot exceed the 300 ETB prize" };
       }
-      const { rows: [reward] } = await client.query(
-        `INSERT INTO rewards (campaign_id, participant_id, amount_etb, payee, status, reference, paid_at, recorded_by)
-         VALUES (1, $1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-        [body.participantId, body.amountEtb, body.payee, body.status, body.reference ?? null,
-          body.status === "paid" ? body.paidAt : null, request.telegramUser!.id]
-      );
+      const values = [body.participantId, body.amountEtb, body.payee, body.status, body.reference ?? null,
+        body.status === "paid" ? body.paidAt : null, request.telegramUser!.id];
+      const { rows: [reward] } = existing
+        ? await client.query(
+          `UPDATE rewards SET amount_etb = $2, payee = $3, status = $4, reference = $5, paid_at = $6, recorded_by = $7
+           WHERE participant_id = $1 AND id = $8 RETURNING *`, [...values, existing.id])
+        : await client.query(
+          `INSERT INTO rewards (campaign_id, participant_id, amount_etb, payee, status, reference, paid_at, recorded_by)
+           VALUES (1, $1, $2, $3, $4, $5, $6, $7) RETURNING *`, values);
       return { reward };
     });
     if ("error" in result) return reply.code(409).send({ error: result.error });
@@ -964,3 +1042,4 @@ export async function buildApp() {
   });
   return app;
 }
+

@@ -46,6 +46,20 @@ Entries and their answers are immutable at the database layer. Score reviews, ti
 
 `render.yaml` describes one Render web service that builds the monorepo, runs database migrations at service start, serves the API and Vite build from one origin, and checks `/api/health`. Create a new service and a separate PostgreSQL database; provide the private environment values from `.env.example` in the Render dashboard. Configure the final public URL in `MINI_APP_URL` and `PUBLIC_APP_URL`. Keep the Render start command and migration logs under operator review.
 
+## Dedicated Supabase and domain setup
+
+Create a separate Supabase project for this campaign. In its Connect dialog, copy the PostgreSQL connection string for the connection method reachable from Render. Set it as `DATABASE_URL` in the Render service environment. Use the database password from project setup and URL-encode special characters in the password. Never commit it. The application runs its SQL migrations at startup. For a manual migration, run `npm run migrate` with the same environment.
+
+In Render, create a Node web service from this repository's `main` branch. Use `npm ci --include=dev && npm run build` as the build command and `npm run migrate && npm run start --workspace @challenge/api` as the start command. Set the health check to `/api/health`. Set the remaining variables from the configuration table above in the service environment. Use the final HTTPS origin for both `MINI_APP_URL` and `PUBLIC_APP_URL`.
+
+Add `challenge.urhidu.com` as a custom domain on the Render service. In the Cloudflare DNS zone for `urhidu.com`, add the CNAME target supplied by Render for the `challenge` hostname. Complete domain verification in Render and check the HTTPS URL and health endpoint. Leave existing Campus records unchanged.
+
+The Telegram SDK in `apps/web/public/telegram-web-app.js` is sourced from https://telegram.org/js/telegram-web-app.js. Refresh it from that source when updating the SDK.
+
+## Retention operations
+
+After the campaign closes and all winner payments are recorded, wait 30 days from the later of closure or final payment. Record an approved manual review with notes in the admin retention panel. An administrator can then remove a participant's contact details and Telegram identifiers individually. The action is audited and retains the entry and its answers. Review free-text answers, payee information and audit records separately for any personal information that must be retained or handled through an approved process. No automatic deletion runs.
+
 ## Telegram setup and verification (manual)
 
 No external bot, channel, webhook, database, hosting service, or domain is created or configured by this repository.
@@ -69,3 +83,4 @@ Membership baselines can only be recorded for users the app has observed before 
 ## Checks
 
 Run `npm run typecheck`, `npm test`, and `npm run build`. Campaign transitions/deadline, public-question privacy, Telegram signature/freshness, and submission/tie/reward validation tests are included. Database-backed API and migration integration tests require a disposable PostgreSQL instance and configured Telegram credentials; external verification remains an operator setup task.
+
