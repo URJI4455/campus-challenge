@@ -216,6 +216,7 @@ export function App() {
                   : status?.isMember === false
                     ? <div className="notice">Join the official channel before submitting.<a className="primary-button" href={status.joinUrl} target="_blank" rel="noreferrer">Join channel</a><button className="secondary-button" onClick={() => void refresh()}>I joined — check membership</button></div>
                     : <form className="entry-form" onSubmit={(event) => void submit(event)}>
+                        <p className="small-muted integrity-note">Answer independently. Please do not screenshot, copy, or share the challenge questions or answers with other participants.</p>
                         <div className="form-grid">
                           <label>Full name<input autoComplete="name" required maxLength={120} value={profile.fullName} onChange={(e) => setProfile({ ...profile, fullName: e.target.value })} /></label>
                           <label>Phone number<input autoComplete="tel" required maxLength={32} type="tel" value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} /></label>
