@@ -86,6 +86,7 @@ export function App() {
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState("");
   const [answers, setAnswers] = useState(["", "", "", "", ""]);
+  const [pasteAttempted, setPasteAttempted] = useState(false);
   const [profile, setProfile] = useState({ fullName: "", phone: "", telegramUsername: "" });
   const [tieAnswer, setTieAnswer] = useState("");
   const [agreed, setAgreed] = useState(false);
@@ -220,7 +221,11 @@ export function App() {
                           <label>Phone number<input autoComplete="tel" required maxLength={32} type="tel" value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} /></label>
                         </div>
                         <label>Telegram username<input required maxLength={32} placeholder="@username" value={profile.telegramUsername} onChange={(e) => setProfile({ ...profile, telegramUsername: e.target.value })} /></label>
-                        {campaign.questions.map((question, index) => <label key={question.position}><span className="question-label">Question {index + 1}</span>{question.question_text}<textarea required rows={3} maxLength={500} value={answers[index]} onChange={(e) => setAnswers(answers.map((answer, i) => i === index ? e.target.value : answer))} /></label>)}
+                        {campaign.questions.map((question, index) => <div className="challenge-question" key={question.position} onCopy={(event) => event.preventDefault()} onCut={(event) => event.preventDefault()} onContextMenu={(event) => event.preventDefault()} onDragStart={(event) => event.preventDefault()}>
+                          <div className="question-prompt"><span className="question-label">Question {index + 1}</span><p>{question.question_text}</p><span className="question-watermark" aria-hidden="true">CAMPUS CHALLENGE · {profile.telegramUsername || "PARTICIPANT"}</span></div>
+                          <label>Your answer<textarea required rows={3} maxLength={500} value={answers[index]} onChange={(e) => setAnswers(answers.map((answer, i) => i === index ? e.target.value : answer))} onPaste={(event) => { event.preventDefault(); setPasteAttempted(true); }} /></label>
+                        </div>)} 
+                        {pasteAttempted && <div className="notice paste-warning" role="status">Pasting is disabled in answer fields. Please enter your answers yourself.</div>}
                         <label className="agreement"><input type="checkbox" required checked={agreed} onChange={(e) => setAgreed(e.target.checked)} /><span>{agreementText}</span></label>
                         <details><summary>Read campaign rules</summary><ol>{(campaign.rules ?? []).map((rule, index) => <li key={index}>{rule}</li>)}</ol></details>
                         <button className="primary-button submit-button" disabled={submitting}>{submitting ? "Submitting…" : "Submit my entry"}</button>
@@ -237,7 +242,7 @@ export function App() {
             {status?.pendingTieDecision && <section className="notice split-notice"><strong>Tie-break decision</strong>
               {status.pendingTieDecision.method === "unanimous_split"
                 ? <><p>The tied participants are being asked whether they agree to split the prize equally.</p><button className="secondary-button" onClick={() => void submitTieAnswer()}>I agree to an equal split</button></>
-                : <><p>{status.pendingTieDecision.additional_question}</p><label>Your answer<textarea rows={3} maxLength={500} required value={tieAnswer} onChange={(e) => setTieAnswer(e.target.value)} /></label><button className="secondary-button" disabled={!tieAnswer.trim()} onClick={() => void submitTieAnswer()}>Submit tie-break answer</button></>}
+                : <><p>{status.pendingTieDecision.additional_question}</p><label>Your answer<textarea rows={3} maxLength={500} required value={tieAnswer} onChange={(e) => setTieAnswer(e.target.value)} onPaste={(event) => { event.preventDefault(); setMessage("Pasting is disabled. Please enter your tie-break answer yourself."); }} /></label><button className="secondary-button" disabled={!tieAnswer.trim()} onClick={() => void submitTieAnswer()}>Submit tie-break answer</button></>}
             </section>}
             {message && <div className="toast" role="status">{message}</div>}
             {loading && <div className="loading" role="status">Loading campaign…</div>}
