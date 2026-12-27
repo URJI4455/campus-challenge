@@ -38,7 +38,7 @@ export const scoreUpdateSchema = z.object({
 }).strict();
 
 export const tieDecisionSchema = z.object({
-  method: z.enum(["additional_question", "unanimous_split"]),
+  method: z.enum(["additional_question", "unanimous_split"]).default("additional_question"),
   participantIds: z.array(z.number().int().positive().safe()).min(2).refine((ids) => new Set(ids).size === ids.length),
   additionalQuestion: z.string().trim().min(1).max(1000).optional()
 }).strict().superRefine((value, context) => {
