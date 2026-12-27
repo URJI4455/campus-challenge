@@ -6,6 +6,8 @@ import {
   campaignTransition,
   logicQuestionTwo,
   logicQuestionTwoCriteria,
+  MINIMUM_QUALIFYING_SCORE,
+  isQualifiedScore,
   publicQuestionText,
   resolveAdditionalQuestionScores
 } from "../src/campaign.js";
@@ -65,4 +67,14 @@ test("public service prompts do not expose configured prompts and logic question
   assert.match(logicQuestionTwo, /ETB 1,200/);
   assert.match(logicQuestionTwo, /How much money should C receive in total\? Show how you calculate your answer\./);
   assert.equal(logicQuestionTwoCriteria, "ETB 240; includes ETB 200 returned contribution plus ETB 40 profit share.");
+});
+
+
+test("minimum qualifying score is enforced at 3 out of 5", () => {
+  assert.equal(MINIMUM_QUALIFYING_SCORE, 3);
+  assert.equal(isQualifiedScore(0), false);
+  assert.equal(isQualifiedScore(2), false);
+  assert.equal(isQualifiedScore(3), true);
+  assert.equal(isQualifiedScore(5), true);
+  assert.equal(isQualifiedScore(3.5), false);
 });
